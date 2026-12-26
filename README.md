@@ -23,7 +23,10 @@ https://noname404-code3.github.io/car-game/
 | Control | Action |
 |---|---|
 | W / Up Arrow | Accelerate |
-| S / Down Arrow | Brake |
+| S / Down Arrow | Brake, then reverse |
+| N | Next map (coast, desert, snow) |
+| M | Sound on/off |
+| R | Reset car |
 | A / Left Arrow | Steer left |
 | D / Right Arrow | Steer right |
 | Shift | Boost |
@@ -53,3 +56,7 @@ https://www.caranddriver.com/rankings/best-sports-cars/performance
 ## Project status
 
 This is an early playable prototype, not a full commercial open-world racing game. It has a generated landscape and free-roam driving, but it does not yet include photorealistic scanned assets, traffic AI, missions, multiplayer, damage simulation, or a large handcrafted terrain.
+
+## Using real 3D car models
+
+Add `models/corvette.glb`, `models/supra.glb` or `models/z4.glb` (uncompressed GLB, with a licence that allows your use). The game scales it and uses it instead of the built-in car. Wheels on imported models do not spin. If a car faces backwards, rotate it 180° in Blender.

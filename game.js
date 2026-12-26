@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { maps, createSky, createPost, createAudio, grain } from './fx.js';
 
 const canvas = document.querySelector('#world');
 const minimap = document.querySelector('#minimap');
@@ -10,15 +12,15 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const carCatalog = [
   {
     id: 'corvette', name: '2026 Chevrolet Corvette Stingray', short: 'CORVETTE STINGRAY', tag: 'MID-ENGINE COUPE', paint: 0xe94e45,
-    maxSpeed: 91, acceleration: 27, steering: 1.05, width: 2.02, length: 4.55, cabin: 1.45, roof: 1.69, spoiler: true
+    maxSpeed: 86.7, acceleration: 11, steering: 1.05, width: 2.02, length: 4.55, cabin: 1.45, roof: 1.69, spoiler: true
   },
   {
     id: 'supra', name: '2026 Toyota GR Supra', short: 'GR SUPRA', tag: 'SPORTS COUPE', paint: 0xff8a32,
-    maxSpeed: 86, acceleration: 25, steering: 1.18, width: 1.94, length: 4.38, cabin: 1.48, roof: 1.75, spoiler: false
+    maxSpeed: 69.4, acceleration: 8.4, steering: 1.18, width: 1.94, length: 4.38, cabin: 1.48, roof: 1.75, spoiler: false
   },
   {
     id: 'z4', name: '2026 BMW Z4', short: 'BMW Z4', tag: 'ROADSTER', paint: 0x3d9fe0,
-    maxSpeed: 82, acceleration: 23, steering: 1.22, width: 1.91, length: 4.28, cabin: 1.32, roof: 1.53, spoiler: false
+    maxSpeed: 69.4, acceleration: 7.9, steering: 1.22, width: 1.91, length: 4.28, cabin: 1.32, roof: 1.53, spoiler: false
   }
 ];
 
@@ -121,7 +123,7 @@ for (let i = 0; i < positions.count; i++) {
 }
 groundGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colorArray, 3));
 groundGeometry.computeVertexNormals();
-const ground = new THREE.Mesh(groundGeometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }));
+const ground = new THREE.Mesh(groundGeometry, new THREE.MeshStandardMaterial({ map: grain([220, 220]), vertexColors: true, roughness: 1, metalness: 0 }));
 ground.receiveShadow = true;
 scene.add(ground);
 
@@ -197,7 +199,7 @@ function addRoadDashes(curve, segments = 520) {
   }
 }
 
-const asphalt = new THREE.MeshStandardMaterial({ color: 0x30383a, roughness: 0.93, metalness: 0.02 });
+const asphalt = new THREE.MeshStandardMaterial({ color: 0x3b4245, map: grain([2, 3]), roughness: 0.93, metalness: 0.02 });
 const shoulder = new THREE.MeshStandardMaterial({ color: 0x8b866b, roughness: 1 });
 for (const route of routeDefinitions) {
   const points = route.points.map(([x, z]) => new THREE.Vector3(x, terrainHeight(x, z), z));
@@ -351,7 +353,7 @@ function sideProfile(points) {
 
 function makeCar(config) {
   const root = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: config.paint, metalness: 0.72, roughness: 0.24 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: config.paint, metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 });
   const darkPaint = new THREE.MeshStandardMaterial({ color: 0x141b20, metalness: 0.35, roughness: 0.42 });
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x152b35, metalness: 0.25, roughness: 0.12, clearcoat: 0.9, transparent: true, opacity: 0.93 });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x111417, roughness: 0.9 });
@@ -428,6 +430,21 @@ function makeCar(config) {
     root.add(wing);
   }
 
+  for (const x of [-1, 1]) {
+    for (const z of [-1.43, 1.43]) {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.07, 8, 20, Math.PI), darkPaint);
+      arch.rotation.y = Math.PI / 2;
+      arch.position.set(x * (config.width / 2 + 0.05), 0.42, z);
+      root.add(arch);
+    }
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 1.9), darkPaint);
+    skirt.position.set(x * (config.width / 2 + 0.04), 0.4, 0);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.2, 12), alloy);
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(x * 0.5, 0.45, config.length / 2 + 0.08);
+    root.add(skirt, pipe);
+  }
+
   const wheels = [];
   const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 24, 1);
   const hubGeo = new THREE.CylinderGeometry(0.225, 0.225, 0.365, 18, 1);
@@ -453,6 +470,7 @@ function makeCar(config) {
         bar.rotation.x = spoke * Math.PI * 2 / 5;
         wheelGroup.add(bar);
       }
+      wheelGroup.rotation.order = 'YXZ';
       root.add(wheelGroup);
       wheels.push({ group: wheelGroup, front: z < 0 });
     }
@@ -465,12 +483,29 @@ function makeCar(config) {
   root.userData.headlampMaterial = headlamp;
   root.userData.taillampMaterial = taillamp;
   root.userData.config = config;
+  new GLTFLoader().load(`models/${config.id}.glb`, ({ scene: model }) => {
+    const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+    if (size.x > size.z) model.rotation.y = Math.PI / 2;
+    model.scale.setScalar(config.length / Math.max(size.x, size.z));
+    const box = new THREE.Box3().setFromObject(model);
+    const centre = box.getCenter(new THREE.Vector3());
+    model.position.set(-centre.x, -box.min.y, -centre.z);
+    model.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    root.clear();
+    root.add(model);
+    root.userData.wheels = [];
+  }, undefined, () => {});
   return root;
 }
 
 let playerCar = makeCar(carCatalog[state.selected]);
 scene.add(playerCar);
 playerCar.position.set(-25, terrainHeight(-25, 300) + 0.2, 300);
+
+let mapIndex = 0;
+const skyDome = createSky(scene);
+const post = createPost(renderer, scene, camera);
+const audio = createAudio();
 
 // ---------- UI: car selection and menu ----------
 function makeCarChoice(config, index, compact = false) {
@@ -566,6 +601,10 @@ const keyMap = {
   Space: 'handbrake'
 };
 window.addEventListener('keydown', (event) => {
+  audio.start();
+  if (event.code === 'KeyN') nextMap();
+  if (event.code === 'KeyM') toast(audio.toggle() ? 'SOUND OFF' : 'SOUND ON');
+  if (event.code === 'KeyR') { state.speed = 0; state.yaw = Math.PI / 2; playerCar.position.set(-25, 0, 300); }
   if (keyMap[event.code]) {
     input[keyMap[event.code]] = true;
     event.preventDefault();
@@ -615,32 +654,33 @@ function updateDriving(dt) {
   if (!state.running || state.paused || !$('#garage-panel').classList.contains('hidden')) return;
   const config = carCatalog[state.selected];
   const max = config.maxSpeed;
-  const boostOn = input.boost && state.boost > 0.01;
-  const accel = config.acceleration * (boostOn ? 1.5 : 1);
-  const topSpeed = max * (boostOn ? 1.13 : 1);
-  if (input.throttle) state.speed += accel * dt;
-  else state.speed *= Math.exp(-0.42 * dt);
-  if (input.brake) state.speed = Math.max(0, state.speed - 48 * dt);
-  if (input.handbrake) state.speed *= Math.exp(-2.3 * dt);
-  state.speed = clamp(state.speed, 0, topSpeed);
-  if (input.boost && state.boost > 0) state.boost = Math.max(0, state.boost - dt * 0.32);
-  else state.boost = Math.min(1, state.boost + dt * 0.11);
+  const boostOn = input.boost && state.boost > 0.01 && input.throttle;
+  let v = state.speed;
+  if (input.throttle) v += (v < 0 ? 14 : config.acceleration * (boostOn ? 1.3 : 1) * Math.max(0, 1 - (v / (max * (boostOn ? 1.06 : 1))) ** 2)) * dt;
+  if (input.brake) v -= (v > 0.3 ? 11 : 4) * dt;
+  if (!input.throttle && !input.brake) v -= Math.sign(v) * Math.min(Math.abs(v), (0.5 + 0.0006 * v * v) * dt);
+  if (input.handbrake) v -= Math.sign(v) * Math.min(Math.abs(v), 8 * dt);
+  state.speed = clamp(v, -9, max * 1.06);
+  state.boost = boostOn ? Math.max(0, state.boost - dt * 0.32) : Math.min(1, state.boost + dt * 0.11);
 
   const steer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-  const speedRatio = clamp(state.speed / max, 0, 1);
-  state.yaw -= steer * config.steering * (0.28 + speedRatio * 1.25) * dt;
+  state.steer = lerp(state.steer || 0, steer, 1 - Math.exp(-dt * 8));
+  const pace = Math.abs(state.speed);
+  const grip = clamp(pace / 9, 0, 1) / (1 + pace / 38);
+  state.yaw += state.steer * config.steering * 1.5 * grip * (input.handbrake ? 1.5 : 1) * Math.sign(state.speed) * dt;
   const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   playerCar.position.addScaledVector(forward, state.speed * dt);
   playerCar.position.y = terrainHeight(playerCar.position.x, playerCar.position.z) + 0.2;
   playerCar.rotation.y = state.yaw;
+  playerCar.userData.taillampMaterial.emissiveIntensity = input.brake ? 4 : 1.1;
 
   const wheelSpin = -state.speed * dt * 1.8;
   for (const wheel of playerCar.userData.wheels) {
     wheel.group.rotation.x += wheelSpin;
-    if (wheel.front) wheel.group.rotation.y = -steer * 0.28;
+    if (wheel.front) wheel.group.rotation.y = state.steer * 0.4;
   }
-  const gear = state.speed < 1 ? 1 : Math.min(7, Math.floor(state.speed / 12.5) + 1);
-  $('#speed').textContent = String(Math.round(state.speed * 3.6)).padStart(3, '0');
+  const gear = state.speed < -0.2 ? 'R' : Math.min(7, Math.floor(state.speed / (max / 7)) + 1);
+  $('#speed').textContent = String(Math.round(Math.abs(state.speed) * 3.6)).padStart(3, '0');
   $('#speed-fill').style.width = `${clamp(state.speed / max, 0, 1) * 100}%`;
   $('#gear').textContent = String(gear);
 }
@@ -654,6 +694,12 @@ function updateTime(dt) {
   const warm = clamp(1 - Math.abs(sunHeight) * 1.8, 0, 1);
   const sky = nightSky.clone().lerp(daySky, Math.pow(daylight, 0.72));
   if (warm > 0.01) sky.lerp(new THREE.Color(0xe89b6a), warm * 0.28);
+  const theme = maps[mapIndex];
+  skyDome.uniforms.zenith.value.set(0x050b1a).lerp(new THREE.Color(theme.zenith), daylight);
+  skyDome.uniforms.horizon.value.set(0x12223a).lerp(new THREE.Color(theme.horizon), daylight).lerp(new THREE.Color(0xf08a55), warm * 0.5);
+  skyDome.uniforms.day.value = daylight;
+  sky.copy(skyDome.uniforms.horizon.value);
+  scene.environmentIntensity = 0.12 + daylight * 0.45;
   scene.background.copy(sky);
   scene.fog.color.copy(sky);
   scene.fog.density = lerp(0.00165, 0.00072, daylight);
@@ -663,6 +709,11 @@ function updateTime(dt) {
   const orbit = state.timeOfDay * Math.PI * 2;
   sun.position.set(Math.cos(orbit) * 480, Math.max(-35, sunHeight * 430), Math.sin(orbit) * 260 - 150);
   moon.position.set(-sun.position.x * 0.9, Math.max(12, -sun.position.y), -sun.position.z);
+  const dir = sun.position.clone().normalize();
+  skyDome.uniforms.sunDir.value.copy(dir);
+  dir.y = Math.max(0.25, dir.y);
+  sunLight.position.copy(playerCar.position).addScaledVector(dir, 220);
+  sunLight.target.position.copy(playerCar.position);
   sun.visible = daylight > 0.05;
   moon.visible = daylight < 0.55;
   starField.material.opacity = clamp((0.36 - daylight) * 2.1, 0, 0.9);
@@ -674,7 +725,7 @@ function updateTime(dt) {
 // ---------- Camera and minimap ----------
 const cameraTarget = new THREE.Vector3();
 const desiredCamera = new THREE.Vector3();
-function updateCamera() {
+function updateCamera(dt) {
   const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   if (state.cameraMode === 0) {
     desiredCamera.set(
@@ -690,7 +741,7 @@ function updateCamera() {
     cameraTarget.copy(playerCar.position).addScaledVector(forward, 34);
     cameraTarget.y += 1.3;
   }
-  camera.position.lerp(desiredCamera, state.cameraMode === 0 ? 0.085 : 0.2);
+  camera.position.lerp(desiredCamera, state.cameraMode === 0 ? 1 - Math.exp(-dt * (5 + Math.abs(state.speed) * 0.25)) : 1);
   camera.lookAt(cameraTarget);
 }
 
@@ -719,6 +770,33 @@ function drawMinimap() {
   mapCtx.restore();
 }
 
+// ---------- Effects, maps, sound ----------
+for (const s of [-1, 1]) { sunLight.shadow.camera[s < 0 ? 'left' : 'right'] = s * 80; sunLight.shadow.camera[s < 0 ? 'bottom' : 'top'] = s * 80; }
+sunLight.shadow.camera.updateProjectionMatrix();
+sunLight.shadow.normalBias = 0.05;
+scene.add(sunLight.target);
+const waves = { value: 0 };
+water.material.onBeforeCompile = (shader) => {
+  shader.uniforms.waves = waves;
+  shader.fragmentShader = 'uniform float waves;\n' + shader.fragmentShader.replace('#include <normal_fragment_maps>',
+    '#include <normal_fragment_maps>\n vec2 q = vViewPosition.xz; normal = normalize(normal + 0.12 * vec3(sin(q.x * .9 + waves * 2.), sin(q.y * .7 + waves), 0.));');
+};
+function nextMap(step = 1) {
+  mapIndex = (mapIndex + step) % maps.length;
+  const m = maps[mapIndex], low = new THREE.Color(m.low), high = new THREE.Color(m.high), colors = groundGeometry.attributes.color;
+  for (let i = 0; i < positions.count; i++) {
+    const c = low.clone().lerp(high, clamp((positions.getY(i) + 2) / 19, 0, 1));
+    colors.setXYZ(i, c.r, c.g, c.b);
+  }
+  colors.needsUpdate = true;
+  leafMat.color.set(m.leaf);
+  water.material.color.set(m.water);
+  if (step) toast(`MAP: ${m.name}`);
+}
+nextMap(0);
+window.addEventListener('pointerdown', () => audio.start());
+document.addEventListener('click', (e) => e.target.closest('button')?.blur());
+
 // ---------- Runtime ----------
 let previous = performance.now();
 function animate(now) {
@@ -727,9 +805,20 @@ function animate(now) {
   state.elapsed += dt;
   updateDriving(dt);
   updateTime(dt);
-  updateCamera();
+  updateCamera(dt);
+  skyDome.mesh.position.copy(camera.position);
+  skyDome.uniforms.time.value = waves.value = state.elapsed;
+  const config = carCatalog[state.selected], pace = Math.abs(state.speed), gearSize = config.maxSpeed / 7;
+  audio.update(dt, {
+    active: state.running && !state.paused,
+    rev: pace < 1 ? (input.throttle ? 0.3 : 0) : 0.2 + 0.8 * ((pace % gearSize) / gearSize),
+    throttle: input.throttle, speed: pace / config.maxSpeed,
+    skid: pace > 8 && (input.handbrake || (input.brake && state.speed > 8)),
+    lake: clamp(1 - Math.hypot(playerCar.position.x + 175, playerCar.position.z - 25) / 220, 0, 1),
+    night: skyDome.uniforms.day.value < 0.3,
+  });
   if (state.running && !state.paused && $('#garage-panel').classList.contains('hidden')) drawMinimap();
-  renderer.render(scene, camera);
+  post.composer.render();
   requestAnimationFrame(animate);
 }
 updateTime(0);
@@ -741,6 +830,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  post.resize();
 });
 
 // Keep a helpful message visible if WebGL cannot be initialized.
