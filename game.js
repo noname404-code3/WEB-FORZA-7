@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { maps, createSky, createPost, createAudio, grain } from './fx.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const canvas = document.querySelector('#world');
 const minimap = document.querySelector('#minimap');
@@ -10,6 +13,11 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 const carCatalog = [
+  {
+    id: 'ferrari', name: 'Ferrari 458 Italia', short: 'FERRARI 458', tag: 'DETAILED 3D MODEL', paint: 0x9b0508,
+    url: 'https://raw.githubusercontent.com/mrdoob/three.js/r170/examples/models/gltf/ferrari.glb',
+    maxSpeed: 90.3, acceleration: 10.5, steering: 1.15, width: 1.94, length: 4.53, cabin: 1.4, roof: 1.6, spoiler: false
+  },
   {
     id: 'corvette', name: '2026 Chevrolet Corvette Stingray', short: 'CORVETTE STINGRAY', tag: 'MID-ENGINE COUPE', paint: 0xe94e45,
     maxSpeed: 86.7, acceleration: 11, steering: 1.05, width: 2.02, length: 4.55, cabin: 1.45, roof: 1.69, spoiler: true
@@ -265,9 +273,22 @@ scene.add(tower);
 
 // Instanced palms and broadleaf trees keep the world detailed without hundreds of draw calls.
 const trunkGeo = new THREE.CylinderGeometry(0.22, 0.4, 5.4, 7);
-const leafGeo = new THREE.ConeGeometry(2.5, 6.8, 7);
+const leafGeo = mergeGeometries(Array.from({ length: 90 }, () => {
+  const card = new THREE.PlaneGeometry(1.7, 1.7);
+  const a = random() * Math.PI * 2, y = random() * 2 - 1, r = Math.sqrt(1 - y * y) * (0.5 + random() * 0.5);
+  card.rotateX(random() * 3); card.rotateY(random() * 6);
+  card.translate(Math.cos(a) * r * 2.6, y * 2.4 - 1.2, Math.sin(a) * r * 2.6);
+  return card;
+}));
+const leafCanvas = document.createElement('canvas'); leafCanvas.width = leafCanvas.height = 128;
+const lg = leafCanvas.getContext('2d');
+for (let i = 0; i < 70; i++) {
+  const v = 150 + random() * 105;
+  lg.fillStyle = `rgb(${v},${v},${v})`;
+  lg.beginPath(); lg.ellipse(20 + random() * 88, 20 + random() * 88, 13, 5, random() * 3, 0, 7); lg.fill();
+}
 const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e5235, roughness: 1 });
-const leafMat = new THREE.MeshStandardMaterial({ color: 0x315a3a, roughness: 1 });
+const leafMat = new THREE.MeshStandardMaterial({ color: 0x315a3a, roughness: 1, map: new THREE.CanvasTexture(leafCanvas), alphaTest: 0.5, side: THREE.DoubleSide });
 const treeCount = 360;
 const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
 const crowns = new THREE.InstancedMesh(leafGeo, leafMat, treeCount);
@@ -483,7 +504,8 @@ function makeCar(config) {
   root.userData.headlampMaterial = headlamp;
   root.userData.taillampMaterial = taillamp;
   root.userData.config = config;
-  new GLTFLoader().load(`models/${config.id}.glb`, ({ scene: model }) => {
+  const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
+  new GLTFLoader().setDRACOLoader(draco).load(config.url || `models/${config.id}.glb`, ({ scene: model }) => {
     const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
     if (size.x > size.z) model.rotation.y = Math.PI / 2;
     model.scale.setScalar(config.length / Math.max(size.x, size.z));
@@ -493,8 +515,15 @@ function makeCar(config) {
     model.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
     root.clear();
     root.add(model);
-    root.userData.wheels = [];
-  }, undefined, () => {});
+    const body = model.getObjectByName('body'), glass = model.getObjectByName('glass');
+    if (body) body.material = paint;
+    if (glass) glass.material = new THREE.MeshPhysicalMaterial({ color: 0x8899a0, roughness: 0, transmission: 1 });
+    root.userData.wheels = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map((name, i) => {
+      const group = model.getObjectByName(name);
+      if (group) group.rotation.order = 'YXZ';
+      return group && { group, front: i < 2 };
+    }).filter(Boolean);
+  }, undefined, () => { if (config.url) toast('CAR MODEL DID NOT LOAD'); });
   return root;
 }
 
@@ -667,7 +696,7 @@ function updateDriving(dt) {
   state.steer = lerp(state.steer || 0, steer, 1 - Math.exp(-dt * 8));
   const pace = Math.abs(state.speed);
   const grip = clamp(pace / 9, 0, 1) / (1 + pace / 38);
-  state.yaw += state.steer * config.steering * 1.5 * grip * (input.handbrake ? 1.5 : 1) * Math.sign(state.speed) * dt;
+  state.yaw += state.steer * config.steering * 1.5 * grip * (input.handbrake ? 1.5 : 1) * dt;
   const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   playerCar.position.addScaledVector(forward, state.speed * dt);
   playerCar.position.y = terrainHeight(playerCar.position.x, playerCar.position.z) + 0.2;
@@ -794,6 +823,19 @@ function nextMap(step = 1) {
   if (step) toast(`MAP: ${m.name}`);
 }
 nextMap(0);
+new RGBELoader().load('https://raw.githubusercontent.com/mrdoob/three.js/r170/examples/textures/equirectangular/venice_sunset_1k.hdr', (hdr) => {
+  hdr.mapping = THREE.EquirectangularReflectionMapping;
+  scene.environment = hdr;
+});
+new THREE.ImageLoader().load('https://raw.githubusercontent.com/mrdoob/three.js/r170/examples/textures/terrain/grasslight-big.jpg', (image) => {
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const g = c.getContext('2d');
+  g.filter = 'grayscale(1) brightness(1.9)';
+  g.drawImage(image, 0, 0, 1024, 1024);
+  ground.material.map.image = c;
+  ground.material.map.dispose();
+  ground.material.map.needsUpdate = true;
+});
 window.addEventListener('pointerdown', () => audio.start());
 document.addEventListener('click', (e) => e.target.closest('button')?.blur());
 

@@ -60,3 +60,7 @@ This is an early playable prototype, not a full commercial open-world racing gam
 ## Using real 3D car models
 
 Add `models/corvette.glb`, `models/supra.glb` or `models/z4.glb` (uncompressed GLB, with a licence that allows your use). The game scales it and uses it instead of the built-in car. Wheels on imported models do not spin. If a car faces backwards, rotate it 180° in Blender.
+
+## Credits
+
+Ferrari 458 Italia model by [vicent091036](https://sketchfab.com/models/57bf6cc56931426e87494f554df1dab6), CC BY 4.0, loaded from the three.js examples (repainted, new glass). Grass and sunset lighting images also load from the three.js examples.
